@@ -1121,6 +1121,8 @@ module ActiveShipping
     end
 
     def commit(action, request, test = false)
+      return commit_with_client_credentials(action, request, test) if @options[:access_token].blank?
+
       response = ssl_post("#{test ? TEST_URL : LIVE_URL}/#{RESOURCES[action]}", request, "Authorization" => "Bearer #{@options[:access_token]}")
       response = response.encode('utf-8', 'iso-8859-1')
 
@@ -1159,6 +1161,38 @@ module ActiveShipping
         end
       else
         response
+      end
+    end
+
+    # Without a store's own UPS connection, the app's client credentials get a token of their own.
+    def commit_with_client_credentials(action, request, test, renew: false)
+      token = client_credentials_token(test, renew:)
+      response = ssl_post("#{test ? TEST_URL : LIVE_URL}/#{RESOURCES[action]}", request, "Authorization" => "Bearer #{token}")
+      response = response.encode('utf-8', 'iso-8859-1')
+
+      if !renew && response.include?("<ErrorCode>250002</ErrorCode>") # the token expired
+        commit_with_client_credentials(action, request, test, renew: true)
+      else
+        response
+      end
+    end
+
+    def client_credentials_token(test, renew: false)
+      client_id = @options[:client_id]
+
+      # UPS keeps a client credentials token for 4 hours.
+      Rails.cache.fetch("store_ups_access_token:#{client_id}:#{test}", expires_in: 3.hours, force: renew) do
+        headers = {
+          "Authorization" => "Basic #{Base64.strict_encode64("#{client_id}:#{@options[:client_secret]}")}",
+          "Content-Type" => "application/x-www-form-urlencoded"
+        }
+        headers["x-merchant-id"] = @options[:origin_account] if @options[:origin_account]
+
+        response = ssl_post("#{test ? TEST_URL : LIVE_URL}/security/v1/oauth/token", "grant_type=client_credentials", headers)
+        JSON.parse(response).fetch("access_token")
+      rescue ActiveUtils::ResponseError, JSON::ParserError, KeyError => e
+        # An ActiveShipping::Error is what the calculator turns into "no UPS rate" rather than a failed checkout.
+        raise Error, "UPS gave no token for the app's client credentials: #{e.message}"
       end
     end
 
