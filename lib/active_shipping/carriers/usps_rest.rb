@@ -74,7 +74,9 @@ module ActiveShipping
         weight: total_weight,
         length: length,
         width: width,
-        height: height
+        height: height,
+        # The store charges post office counter prices, not Click-N-Ship (commercial) prices
+        priceType: "RETAIL"
       }
 
       Rails.logger.info "USPS REST API request: origin=#{origin.zip}, destination=#{destination.zip}, body=#{body.inspect}"
